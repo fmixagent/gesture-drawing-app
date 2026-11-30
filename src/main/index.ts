@@ -42,6 +42,20 @@ function createWindow(): void {
     mainWindow.webContents.send('leave-full-screen');
   });
 
+  // Ctrl/Cmd + R is the redo shortcut of the reference board, but Electron uses it to reload the
+  // window (and the toolkit blocks it in production), so it's forwarded to the renderer instead
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    const isRedoShortcut =
+      input.type === 'keyDown' &&
+      input.code === 'KeyR' &&
+      (input.control || input.meta) &&
+      !input.shift &&
+      !input.alt;
+    if (!isRedoShortcut) return;
+    event.preventDefault();
+    mainWindow.webContents.send('shortcut:redo');
+  });
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url);
     return { action: 'deny' };
