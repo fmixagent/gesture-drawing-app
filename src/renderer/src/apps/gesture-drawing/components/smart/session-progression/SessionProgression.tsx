@@ -10,19 +10,22 @@ const SesssionProgression: React.FC<SesssionProgressionProps> = ({ session, prog
   const progressionPercentage = progression ? (progression / durationSession) * 100 : 0;
 
   return (
-    <div className="relative w-full h-4 left-0 bottom-0">
-      <div className='absolute left-0 top-0 w-full h-1/2 z-10'>
-        <div className='absolute top-0 left-0 h-full z-20 bg-gray-300' style={{ width: `${progressionPercentage}%` }}></div>
-        <div className='w-full h-full bg-black'></div>
+    <div className="relative bottom-0 left-0 h-4 w-full">
+      <div className="absolute top-0 left-0 z-10 h-1/2 w-full">
+        <div
+          className="absolute top-0 left-0 z-20 h-full bg-gray-300"
+          style={{ width: `${progressionPercentage}%` }}
+        ></div>
+        <div className="h-full w-full bg-black"></div>
       </div>
-      <div className="w-full flex justify-start items-center h-full">
+      <div className="flex h-full w-full items-center justify-start">
         {session.sequence.map((timeStreth, index) => {
           const widthPercentage = (timeStreth.duration / durationSession) * 100;
           const isOdd = index % 2 === 0;
           return (
             <div
               key={index}
-              className={`h-full last:border-none border-gray-300/60 border-r-[1px] ${isOdd ? 'bg-gray-700' : 'bg-gray-700'}`}
+              className={`h-full border-r-[1px] border-gray-300/60 last:border-none ${isOdd ? 'bg-gray-700' : 'bg-gray-700'}`}
               style={{ width: `${widthPercentage}%` }}
             />
           );

@@ -31,7 +31,7 @@ const PlayerControls: React.FC<PlayerControlsProps> = ({
   };
 
   return (
-    <div className="flex flex-row items-enter gap-2">
+    <div className="items-enter flex flex-row gap-2">
       <FullRoundButton icon={<SkipStartFill className="relative" />} onClick={onPrevious} />
       {!isActive ? (
         <FullRoundButton

@@ -8,7 +8,7 @@ type ListSelectorItemProps = {
 const ListSelectorItem: React.FC<ListSelectorItemProps> = ({ label, onClick }) => {
   return (
     <div
-      className="flex h-10 cursor-pointer items-center justify-start whitespace-nowrap border-t border-solid border-gray-400/30 px-3 duration-300 ease-out"
+      className="flex h-10 cursor-pointer items-center justify-start border-t border-solid border-gray-400/30 px-3 whitespace-nowrap duration-300 ease-out"
       onClick={onClick}
     >
       <div>{label}</div>

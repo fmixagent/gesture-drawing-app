@@ -2,7 +2,11 @@ import Button from '@renderer/shared/components/ui/button/Button';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Upload } from 'react-bootstrap-icons';
-import { Bucket, getBucketNameFromBucket, isValidBucketStructure } from '@renderer/apps/gesture-drawing/models/bucket';
+import {
+  Bucket,
+  getBucketNameFromBucket,
+  isValidBucketStructure,
+} from '@renderer/apps/gesture-drawing/models/bucket';
 import CreatableSelectField from '../creatable-select-field/creatable-select-field';
 import { useAppContext } from '@renderer/apps/gesture-drawing/context-providers/app-context';
 import { UserConfiguration } from '@renderer/apps/gesture-drawing/models/userConfiguration';

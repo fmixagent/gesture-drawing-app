@@ -12,7 +12,7 @@ const CounterDisplay: React.FC<CounterDisplayProps> = ({ time }) => {
     return `${minutes}:${secs < 10 ? '0' : ''}${secs}`;
   };
   return (
-    <div className="w-full h-full text-gray-200 flex justify-center items-center text-3xl ">
+    <div className="flex h-full w-full items-center justify-center text-3xl text-gray-200">
       {formatTime(time)}
     </div>
   );

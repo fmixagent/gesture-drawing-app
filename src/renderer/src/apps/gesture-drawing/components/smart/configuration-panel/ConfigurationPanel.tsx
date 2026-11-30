@@ -1,6 +1,9 @@
 import React from 'react';
 import FolderSelector from '../folder-selector/FolderSelector';
-import { TimeStretch, UserConfiguration } from '@renderer/apps/gesture-drawing/models/userConfiguration';
+import {
+  TimeStretch,
+  UserConfiguration,
+} from '@renderer/apps/gesture-drawing/models/userConfiguration';
 import TimeStretchSelector from '../time-stretch-selector/time-stretch-selector';
 import { X } from 'react-bootstrap-icons';
 import SessionSelectionAndManagement from '../session-selection-and-management/SessionSelectionAndManagement';

@@ -107,8 +107,8 @@ export const SelectField = <T extends any>({
                 border: 'none',
                 borderRadius: '0.25rem',
                 cursor: options?.length > 0 ? 'pointer' : 'default',
-              } as CSSObjectWithLabel),
-            menu: (base) => ({ ...base, zIndex: 100 } as CSSObjectWithLabel),
+              }) as CSSObjectWithLabel,
+            menu: (base) => ({ ...base, zIndex: 100 }) as CSSObjectWithLabel,
           }}
           options={options}
           value={selectedOption ?? null}

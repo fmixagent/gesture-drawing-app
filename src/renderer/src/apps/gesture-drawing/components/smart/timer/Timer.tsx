@@ -55,12 +55,12 @@ const Timer: React.FC<TimerProps> = ({
   }, [isPlaying]);
 
   return (
-    <div className="relative w-40 h-40 rounded-md">
+    <div className="relative h-40 w-40 rounded-md">
       <div
-        className={`w-full h-full ${isPlaying ? 'opacity-100' : 'opacity-50'} transition-all ease-in-out duration-500`}
+        className={`h-full w-full ${isPlaying ? 'opacity-100' : 'opacity-50'} transition-all duration-500 ease-in-out`}
       >
         <CounterDisplay time={countdownTime} totalTime={totalTime} />
-        <div className="absolute inset-0 flex justify-center items-center p-3">
+        <div className="absolute inset-0 flex items-center justify-center p-3">
           <CircularProgressBar percentage={(totalTime - countdownTime / totalTime) * 100} />
         </div>
       </div>

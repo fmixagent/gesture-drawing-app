@@ -10,7 +10,7 @@ const FullRoundButton: React.FC<FullRoundButtonProps> = ({ icon, onClick }) => {
     <button
       type="button"
       onClick={onClick}
-      className="cursor-pointer w-10 h-10 flex justify-center text-[1rem] text-gray-200 items-center bg-gray-800 rounded-full hover:bg-gray-200 hover:text-gray-800 transition-all duration-200 ease-in-out"
+      className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-gray-800 text-[1rem] text-gray-200 transition-all duration-200 ease-in-out hover:bg-gray-200 hover:text-gray-800"
     >
       {icon}
     </button>

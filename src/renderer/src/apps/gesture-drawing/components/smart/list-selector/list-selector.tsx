@@ -35,7 +35,6 @@ const ListSelector = <T extends object>({
 }: ListSelectorProps<T>): JSX.Element => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
 
-
   const toggleCollapse = (): void => {
     setIsCollapsed(!isCollapsed);
   };
@@ -62,10 +61,10 @@ const ListSelector = <T extends object>({
       >
         <div
           onClick={() => !isReadOnly && toggleCollapse()}
-          className={`rounded-md  flex h-10 items-center justify-between cursor-pointer  ${flexDirection === 'row' ? 'h-6 rounded-full' : ''} ${selectedItem ? 'bg-gray-300 text-gray-900' : 'bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100'}`}
+          className={`flex h-10 cursor-pointer items-center justify-between rounded-md ${flexDirection === 'row' ? 'h-6 rounded-full' : ''} ${selectedItem ? 'bg-gray-300 text-gray-900' : 'bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100'}`}
           tabIndex={tabIndex}
         >
-          <div className="px-3 capitalize-first">
+          <div className="capitalize-first px-3">
             {selectedItem ? selectedItem.name : placeholder}
           </div>
           {!isReadOnly && (
@@ -73,15 +72,16 @@ const ListSelector = <T extends object>({
           )}
         </div>
         <div
-          className={`absolute right-0 top-full z-10 m-0 min-w-full p-0 drop-shadow transition duration-300 ease-out ${
-            isCollapsed
-              ? 'pointer-events-none opacity-0'
-              : 'pointer-events-auto opacity-100'
+          className={`absolute top-full right-0 z-10 m-0 min-w-full p-0 drop-shadow transition duration-300 ease-out ${
+            isCollapsed ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'
           }`}
         >
           <ul className="flex max-h-[400px] flex-col overflow-y-auto bg-gray-100 text-gray-700">
             {items.map((item, index) => (
-              <li className='bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100' key={item.name + '-' + index}>
+              <li
+                className="bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100"
+                key={item.name + '-' + index}
+              >
                 <ListSelectorItem
                   label={item.name}
                   onClick={() => !isReadOnly && clickItemHandler(item)}

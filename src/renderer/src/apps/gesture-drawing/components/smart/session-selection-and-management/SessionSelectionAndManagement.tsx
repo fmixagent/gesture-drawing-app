@@ -4,7 +4,10 @@ import { createPortal } from 'react-dom';
 import { getSessionNameFromSession, Session } from '@renderer/apps/gesture-drawing/models/session';
 import CreatableSelectField from '../creatable-select-field/creatable-select-field';
 import { useAppContext } from '@renderer/apps/gesture-drawing/context-providers/app-context';
-import { TimeStretch, UserConfiguration } from '@renderer/apps/gesture-drawing/models/userConfiguration';
+import {
+  TimeStretch,
+  UserConfiguration,
+} from '@renderer/apps/gesture-drawing/models/userConfiguration';
 import { ChevronRight, PlusCircleFill, TrashFill } from 'react-bootstrap-icons';
 import ModalLayout from '@renderer/shared/components/layout/modal/ModalLayout';
 import TextField from '../text-field/text-field';

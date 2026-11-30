@@ -1,4 +1,7 @@
-import { TIME_STRETCHS, TimeStretch } from '@renderer/apps/gesture-drawing/models/userConfiguration';
+import {
+  TIME_STRETCHS,
+  TimeStretch,
+} from '@renderer/apps/gesture-drawing/models/userConfiguration';
 import storeService from '@renderer/apps/gesture-drawing/service/store-service';
 import React, { useEffect } from 'react';
 import { Check, PencilFill } from 'react-bootstrap-icons';

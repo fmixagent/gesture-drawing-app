@@ -6,8 +6,8 @@ interface CircularProgressBarProps {
 
 const CircularProgressBar: React.FC<CircularProgressBarProps> = ({ percentage }) => {
   return (
-    <div className="w-full h-full ">
-      <svg className="w-full h-full" viewBox="0 0 100 100">
+    <div className="h-full w-full">
+      <svg className="h-full w-full" viewBox="0 0 100 100">
         <circle cx="50" cy="50" r="45" fill="none" stroke="#ef4444" strokeWidth="3" opacity="1" />
         <circle
           cx="50"
