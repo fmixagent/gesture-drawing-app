@@ -191,6 +191,7 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   // Selection rectangle, in client coordinates
   const [marquee, setMarquee] = useState<{ start: Point; end: Point } | null>(null);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
   const [boardScale, setBoardScale] = useState<number>(initialBoard.view?.scale ?? 1);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -519,7 +520,41 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   // SELECTION RECTANGLE
   // Pressing the left button on the empty board draws a selection rectangle: the items it
   // touches get selected (added to the selection with ctrl). A click clears the selection.
+  // MIDDLE BUTTON PANNING
+  // Done here instead of by the library, whose panning is disabled over the images (so that
+  // dragging an image moves it) for every button. The library still pans on touch devices.
+  const startMiddleButtonPan = (ev: React.PointerEvent<HTMLDivElement>): void => {
+    const transform = transformRef.current;
+    if (!transform) return;
+    ev.preventDefault();
+    const start = { x: ev.clientX, y: ev.clientY };
+    const { positionX, positionY, scale } = transform.instance.state;
+    setIsPanning(true);
+
+    const onPointerMove = (moveEv: PointerEvent): void => {
+      transform.setTransform(
+        positionX + moveEv.clientX - start.x,
+        positionY + moveEv.clientY - start.y,
+        scale,
+        0
+      );
+    };
+    const onPointerUp = (): void => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      setIsPanning(false);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  };
+
   const onBoardPointerDown = (ev: React.PointerEvent<HTMLDivElement>): void => {
+    if (ev.button === 1) {
+      startMiddleButtonPan(ev);
+      return;
+    }
     const target = ev.target as HTMLElement;
     if (ev.button !== 0 || target.closest(`.${BOARD_ITEM_CLASS}, .${SELECTION_HANDLE_CLASS}`)) {
       return;
@@ -801,8 +836,10 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
       {/* Board */}
       <div
         ref={boardRef}
-        className="relative flex-1 overflow-hidden select-none"
+        className={`relative flex-1 overflow-hidden select-none ${isPanning ? 'cursor-grabbing' : ''}`}
         onPointerDown={onBoardPointerDown}
+        // Prevents the middle button autoscroll of some browsers
+        onMouseDown={(ev) => ev.button === 1 && ev.preventDefault()}
       >
         <TransformWrapper
           ref={transformRef}
@@ -814,12 +851,13 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
           limitToBounds={false}
           wheel={{ disabled: true }}
           doubleClick={{ disabled: true }}
-          // Left click on the board is kept for selection, the board is panned with the middle
-          // mouse button (or by dragging with one finger on touch devices)
+          // Left click on the board is kept for selection. The board is panned with the middle
+          // mouse button (handled in onBoardPointerDown) or by dragging with one finger on
+          // touch devices
           panning={{
             excluded: [BOARD_ITEM_CLASS, SELECTION_HANDLE_CLASS],
             allowLeftClickPan: false,
-            allowMiddleClickPan: true,
+            allowMiddleClickPan: false,
             allowRightClickPan: false,
           }}
           velocityAnimation={{ disabled: true }}
