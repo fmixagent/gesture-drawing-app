@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'favicon.svg', 'apple-touch-icon-180x180.png'],
         manifest: {
-          name: 'Gesture Drawing App',
+          name: 'Fmixlab drawing suite',
           short_name: 'Gesture Drawing',
           description: 'Train gesture drawing with your own local folder of images.',
           theme_color: '#1b1b1f',
