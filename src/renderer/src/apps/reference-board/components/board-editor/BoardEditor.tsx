@@ -1,15 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactZoomPanPinchContentRef,
   TransformComponent,
   TransformWrapper,
 } from 'react-zoom-pan-pinch';
 import {
+  AlignBottom,
+  AlignCenter,
+  AlignEnd,
+  AlignMiddle,
+  AlignStart,
+  AlignTop,
   ArrowCounterclockwise,
+  ArrowDownUp,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowsFullscreen,
   Back,
   BoundingBox,
+  DistributeHorizontal,
+  DistributeVertical,
   FloppyFill,
   Front,
   FullscreenExit,
@@ -31,6 +41,25 @@ import boardStoreService from '@renderer/apps/reference-board/service/board-stor
 import BoardItemView, {
   BOARD_ITEM_CLASS,
 } from '@renderer/apps/reference-board/components/board-item/BoardItemView';
+import SelectionFrame, {
+  SELECTION_HANDLE_CLASS,
+} from '@renderer/apps/reference-board/components/selection-frame/SelectionFrame';
+import {
+  alignItems,
+  Alignment,
+  boundsIntersect,
+  DistributeDirection,
+  distributeItems,
+  getItemBounds,
+  getSelectionFrame,
+  matchItemsSize,
+  Point,
+  SizeDimension,
+} from '@renderer/apps/reference-board/helpers/board-geometry';
+import useSelectionTransform, {
+  CLICK_TOLERANCE,
+  TransformType,
+} from '@renderer/apps/reference-board/hooks/use-selection-transform';
 import {
   extractDroppedImageUrl,
   getDroppedFiles,
@@ -50,8 +79,6 @@ const NEW_ITEM_MAX_SIZE = 400;
 const NEW_ITEM_GAP = 20;
 const FALLBACK_ITEM_SIZE = 300;
 const FEEDBACK_DURATION_MS = 4000;
-// Pointer movement (px) under which a press on the board is a click, not a pan
-const CLICK_TOLERANCE = 4;
 const ITEM_ID_PREFIX = 'board-item-';
 
 const getImageSize = (src: string | null): Promise<{ width: number; height: number } | null> =>
@@ -62,6 +89,32 @@ const getImageSize = (src: string | null): Promise<{ width: number; height: numb
     img.onerror = () => resolve(null);
     img.src = src;
   });
+
+const ALIGN_ACTIONS: { alignment: Alignment; title: string; icon: React.ReactNode }[] = [
+  { alignment: 'left', title: 'Align left', icon: <AlignStart /> },
+  { alignment: 'center', title: 'Align horizontal centers', icon: <AlignCenter /> },
+  { alignment: 'right', title: 'Align right', icon: <AlignEnd /> },
+  { alignment: 'top', title: 'Align top', icon: <AlignTop /> },
+  { alignment: 'middle', title: 'Align vertical centers', icon: <AlignMiddle /> },
+  { alignment: 'bottom', title: 'Align bottom', icon: <AlignBottom /> },
+];
+
+const DISTRIBUTE_ACTIONS: {
+  direction: DistributeDirection;
+  title: string;
+  icon: React.ReactNode;
+}[] = [
+  { direction: 'horizontal', title: 'Space evenly horizontally', icon: <DistributeHorizontal /> },
+  { direction: 'vertical', title: 'Space evenly vertically', icon: <DistributeVertical /> },
+];
+
+const MATCH_SIZE_ACTIONS: { dimension: SizeDimension; title: string; icon: React.ReactNode }[] = [
+  { dimension: 'width', title: 'Same width (as the widest image)', icon: <ArrowLeftRight /> },
+  { dimension: 'height', title: 'Same height (as the tallest image)', icon: <ArrowDownUp /> },
+];
+
+const isAdditiveSelection = (ev: { ctrlKey: boolean; metaKey: boolean }): boolean =>
+  ev.ctrlKey || ev.metaKey;
 
 const isEditableTarget = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
@@ -124,14 +177,20 @@ interface BoardEditorProps {
 const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose }) => {
   const [board, setBoard] = useState<ReferenceBoard>(initialBoard);
   const [isDirty, setIsDirty] = useState<boolean>(false);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  // Selection rectangle, in client coordinates
+  const [marquee, setMarquee] = useState<{ start: Point; end: Point } | null>(null);
   const [boardScale, setBoardScale] = useState<number>(initialBoard.view?.scale ?? 1);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const transformRef = useRef<ReactZoomPanPinchContentRef>(null);
   const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  // Latest values for the callbacks of pointer interactions
+  const itemsRef = useRef<BoardItem[]>(board.items);
+  itemsRef.current = board.items;
+  const selectedItemIdsRef = useRef<string[]>(selectedItemIds);
+  selectedItemIdsRef.current = selectedItemIds;
 
   const { isFullscreen, onToggleFullscreen } = useFullscreen();
 
@@ -153,35 +212,99 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   }, []);
 
   // ITEMS
-  const onChangeItem = useCallback(
-    (changedItem: BoardItem): void =>
-      updateItems((items) =>
-        items.map((item) => (item.id === changedItem.id ? changedItem : item))
-      ),
+  const selectedIdsSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
+  const selectedItems = useMemo(
+    () => board.items.filter((item) => selectedIdsSet.has(item.id)),
+    [board.items, selectedIdsSet]
+  );
+
+  const onChangeItems = useCallback(
+    (changedItems: BoardItem[]): void => {
+      const changedById = new Map(changedItems.map((item) => [item.id, item]));
+      updateItems((items) => items.map((item) => changedById.get(item.id) ?? item));
+    },
     [updateItems]
   );
 
-  const onSelectItem = useCallback((itemId: string): void => setSelectedItemId(itemId), []);
+  const { startTransform, rotatingGroupFrame } = useSelectionTransform({
+    getBoardScale: () => transformRef.current?.instance.state.scale ?? 1,
+    boardToClient: (point) => transformRef.current?.contentToClient(point.x, point.y) ?? point,
+    onChangeItems,
+  });
 
-  const onDeleteSelectedItem = useCallback((): void => {
-    if (!selectedItemId) return;
-    updateItems((items) => items.filter((item) => item.id !== selectedItemId));
-    setSelectedItemId(null);
-  }, [selectedItemId, updateItems]);
+  const getItemsByIds = (itemIds: string[]): BoardItem[] =>
+    itemsRef.current.filter((item) => itemIds.includes(item.id));
 
-  const onMoveSelectedItem = (position: 'front' | 'back'): void => {
+  // Ctrl (cmd on mac) + click toggles the item in the selection. A plain press selects the
+  // item (or keeps the selection it belongs to) and drags the selection.
+  const onItemPointerDown = useCallback(
+    (itemId: string, ev: React.PointerEvent<HTMLDivElement>): void => {
+      if (ev.button !== 0) return;
+      ev.stopPropagation();
+      const selection = selectedItemIdsRef.current;
+      const isSelected = selection.includes(itemId);
+
+      if (isAdditiveSelection(ev)) {
+        setSelectedItemIds(
+          isSelected ? selection.filter((id) => id !== itemId) : [...selection, itemId]
+        );
+        return;
+      }
+
+      const movedIds = isSelected ? selection : [itemId];
+      !isSelected && setSelectedItemIds([itemId]);
+      // A click (no drag) on an item of a group selects only that item
+      const onClick =
+        isSelected && selection.length > 1 ? () => setSelectedItemIds([itemId]) : undefined;
+      startTransform('move', ev, getItemsByIds(movedIds), onClick);
+    },
+    [startTransform]
+  );
+
+  const onFrameHandlePointerDown = (
+    type: TransformType,
+    ev: React.PointerEvent<HTMLDivElement>
+  ): void => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation();
+    startTransform(type, ev, getItemsByIds(selectedItemIdsRef.current));
+  };
+
+  const updateSelectedItems = (update: (item: BoardItem) => BoardItem): void =>
+    updateItems((items) =>
+      items.map((item) => (selectedIdsSet.has(item.id) ? update(item) : item))
+    );
+
+  const onDeleteSelectedItems = useCallback((): void => {
+    const selection = new Set(selectedItemIdsRef.current);
+    if (selection.size === 0) return;
+    updateItems((items) => items.filter((item) => !selection.has(item.id)));
+    setSelectedItemIds([]);
+  }, [updateItems]);
+
+  // Keeps the stacking order between the selected items
+  const onMoveSelectedItems = (position: 'front' | 'back'): void => {
     updateItems((items) => {
-      const selectedItem = items.find((item) => item.id === selectedItemId);
-      if (!selectedItem) return items;
-      const otherItems = items.filter((item) => item.id !== selectedItemId);
-      return position === 'front' ? [...otherItems, selectedItem] : [selectedItem, ...otherItems];
+      const selected = items.filter((item) => selectedIdsSet.has(item.id));
+      const others = items.filter((item) => !selectedIdsSet.has(item.id));
+      return position === 'front' ? [...others, ...selected] : [...selected, ...others];
     });
   };
 
-  const onResetSelectedItemRotation = (): void => {
-    updateItems((items) =>
-      items.map((item) => (item.id === selectedItemId ? { ...item, rotation: 0 } : item))
-    );
+  const onResetSelectedItemsRotation = (): void => {
+    updateSelectedItems((item) => ({ ...item, rotation: 0 }));
+  };
+
+  const onAlignSelectedItems = (alignment: Alignment): void => {
+    onChangeItems(alignItems(selectedItems, alignment));
+  };
+
+  const onDistributeSelectedItems = (direction: DistributeDirection): void => {
+    onChangeItems(distributeItems(selectedItems, direction));
+  };
+
+  const onMatchSelectedItemsSize = (dimension: SizeDimension): void => {
+    onChangeItems(matchItemsSize(selectedItems, dimension));
   };
 
   // Adds the images in a row centered on the given board point
@@ -220,7 +343,7 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     });
 
     updateItems((items) => [...items, ...newItems]);
-    setSelectedItemId(newItems[newItems.length - 1]?.id ?? null);
+    setSelectedItemIds(newItems.map((item) => item.id));
   };
 
   const getViewportCenter = (): { x: number; y: number } => {
@@ -319,17 +442,66 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     transformRef.current?.zoomToElement(itemIds, { maxScale: 1 });
   };
 
-  // Click (not pan) on the empty board clears the selection
+  // SELECTION RECTANGLE
+  // Pressing the left button on the empty board draws a selection rectangle: the items it
+  // touches get selected (added to the selection with ctrl). A click clears the selection.
   const onBoardPointerDown = (ev: React.PointerEvent<HTMLDivElement>): void => {
-    pressPointRef.current = { x: ev.clientX, y: ev.clientY };
+    const target = ev.target as HTMLElement;
+    if (ev.button !== 0 || target.closest(`.${BOARD_ITEM_CLASS}, .${SELECTION_HANDLE_CLASS}`)) {
+      return;
+    }
+    const start = { x: ev.clientX, y: ev.clientY };
+    const isAdditive = isAdditiveSelection(ev);
+    const initialSelection = selectedItemIdsRef.current;
+    let hasMoved = false;
+
+    const getSelectionFromMarquee = (end: Point): string[] => {
+      const transform = transformRef.current;
+      if (!transform) return initialSelection;
+      const corner1 = transform.clientToContent(start.x, start.y);
+      const corner2 = transform.clientToContent(end.x, end.y);
+      const marqueeBounds = {
+        left: Math.min(corner1.x, corner2.x),
+        top: Math.min(corner1.y, corner2.y),
+        right: Math.max(corner1.x, corner2.x),
+        bottom: Math.max(corner1.y, corner2.y),
+      };
+      const touchedIds = itemsRef.current
+        .filter((item) => boundsIntersect(getItemBounds(item), marqueeBounds))
+        .map((item) => item.id);
+      return isAdditive ? [...new Set([...initialSelection, ...touchedIds])] : touchedIds;
+    };
+
+    const onPointerMove = (moveEv: PointerEvent): void => {
+      const end = { x: moveEv.clientX, y: moveEv.clientY };
+      if (!hasMoved && Math.hypot(end.x - start.x, end.y - start.y) < CLICK_TOLERANCE) return;
+      hasMoved = true;
+      setMarquee({ start, end });
+      setSelectedItemIds(getSelectionFromMarquee(end));
+    };
+
+    const onPointerUp = (): void => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      setMarquee(null);
+      !hasMoved && !isAdditive && setSelectedItemIds([]);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
   };
 
-  const onBoardPointerUp = (ev: React.PointerEvent<HTMLDivElement>): void => {
-    const pressPoint = pressPointRef.current;
-    pressPointRef.current = null;
-    if (!pressPoint || (ev.target as HTMLElement).closest(`.${BOARD_ITEM_CLASS}`)) return;
-    const distance = Math.hypot(ev.clientX - pressPoint.x, ev.clientY - pressPoint.y);
-    distance < CLICK_TOLERANCE && setSelectedItemId(null);
+  const getMarqueeStyle = (): React.CSSProperties | undefined => {
+    const boardRect = boardRef.current?.getBoundingClientRect();
+    if (!marquee || !boardRect) return undefined;
+    return {
+      left: Math.min(marquee.start.x, marquee.end.x) - boardRect.left,
+      top: Math.min(marquee.start.y, marquee.end.y) - boardRect.top,
+      width: Math.abs(marquee.end.x - marquee.start.x),
+      height: Math.abs(marquee.end.y - marquee.start.y),
+    };
   };
 
   // The library wheel zoom adds a fixed step per wheel pixel, so a single mouse wheel notch
@@ -367,14 +539,20 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
         return;
       }
       if (isEditableTarget(ev.target)) return;
-      if (ev.key === 'Delete' || ev.key === 'Backspace') onDeleteSelectedItem();
-      if (ev.key === 'Escape') setSelectedItemId(null);
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
+        ev.preventDefault();
+        setSelectedItemIds(itemsRef.current.map((item) => item.id));
+      }
+      if (ev.key === 'Delete' || ev.key === 'Backspace') onDeleteSelectedItems();
+      if (ev.key === 'Escape') setSelectedItemIds([]);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onSave, onDeleteSelectedItem]);
+  }, [onSave, onDeleteSelectedItems]);
 
-  const hasSelection = selectedItemId !== null;
+  const hasSelection = selectedItems.length > 0;
+  const isGroupSelection = selectedItems.length > 1;
+  const selectionFrame = rotatingGroupFrame ?? getSelectionFrame(selectedItems);
 
   return (
     <div
@@ -423,27 +601,57 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
         <ToolbarButton
           title="Bring to front"
           icon={<Front />}
-          onClick={() => onMoveSelectedItem('front')}
+          onClick={() => onMoveSelectedItems('front')}
           isDisabled={!hasSelection}
         />
         <ToolbarButton
           title="Send to back"
           icon={<Back />}
-          onClick={() => onMoveSelectedItem('back')}
+          onClick={() => onMoveSelectedItems('back')}
           isDisabled={!hasSelection}
         />
         <ToolbarButton
           title="Reset rotation"
           icon={<ArrowCounterclockwise />}
-          onClick={onResetSelectedItemRotation}
+          onClick={onResetSelectedItemsRotation}
           isDisabled={!hasSelection}
         />
         <ToolbarButton
-          title="Remove image (Delete)"
+          title="Remove selected images (Delete)"
           icon={<Trash />}
-          onClick={onDeleteSelectedItem}
+          onClick={onDeleteSelectedItems}
           isDisabled={!hasSelection}
         />
+        <ToolbarSeparator />
+        {ALIGN_ACTIONS.map(({ alignment, title, icon }) => (
+          <ToolbarButton
+            key={alignment}
+            title={title}
+            icon={icon}
+            onClick={() => onAlignSelectedItems(alignment)}
+            isDisabled={!isGroupSelection}
+          />
+        ))}
+        <ToolbarSeparator />
+        {DISTRIBUTE_ACTIONS.map(({ direction, title, icon }) => (
+          <ToolbarButton
+            key={direction}
+            title={`${title} (3 or more images)`}
+            icon={icon}
+            onClick={() => onDistributeSelectedItems(direction)}
+            isDisabled={selectedItems.length < 3}
+          />
+        ))}
+        <ToolbarSeparator />
+        {MATCH_SIZE_ACTIONS.map(({ dimension, title, icon }) => (
+          <ToolbarButton
+            key={dimension}
+            title={title}
+            icon={icon}
+            onClick={() => onMatchSelectedItemsSize(dimension)}
+            isDisabled={!isGroupSelection}
+          />
+        ))}
         <div className="flex-1"></div>
         <ToolbarButton
           title="Zoom out"
@@ -474,9 +682,8 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
       {/* Board */}
       <div
         ref={boardRef}
-        className="relative flex-1 overflow-hidden"
+        className="relative flex-1 overflow-hidden select-none"
         onPointerDown={onBoardPointerDown}
-        onPointerUp={onBoardPointerUp}
       >
         <TransformWrapper
           ref={transformRef}
@@ -491,7 +698,7 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
           // Left click on the board is kept for selection, the board is panned with the middle
           // mouse button (or by dragging with one finger on touch devices)
           panning={{
-            excluded: [BOARD_ITEM_CLASS],
+            excluded: [BOARD_ITEM_CLASS, SELECTION_HANDLE_CLASS],
             allowLeftClickPan: false,
             allowMiddleClickPan: true,
             allowRightClickPan: false,
@@ -508,14 +715,30 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
                 key={item.id}
                 elementId={ITEM_ID_PREFIX + item.id}
                 item={item}
-                isSelected={item.id === selectedItemId}
-                boardScale={item.id === selectedItemId ? boardScale : undefined}
-                onSelect={onSelectItem}
-                onChange={onChangeItem}
+                isSelected={selectedIdsSet.has(item.id)}
+                boardScale={selectedIdsSet.has(item.id) ? boardScale : undefined}
+                onPointerDown={onItemPointerDown}
               />
             ))}
+            {selectionFrame && (
+              <SelectionFrame
+                frame={selectionFrame}
+                isGroup={isGroupSelection}
+                boardScale={boardScale}
+                onScaleStart={(ev) => onFrameHandlePointerDown('scale', ev)}
+                onRotateStart={(ev) => onFrameHandlePointerDown('rotate', ev)}
+              />
+            )}
           </TransformComponent>
         </TransformWrapper>
+
+        {/* Selection rectangle */}
+        {marquee && (
+          <div
+            className="pointer-events-none absolute z-10 border border-blue-400 bg-blue-400/10"
+            style={getMarqueeStyle()}
+          ></div>
+        )}
 
         {/* Empty board hint */}
         {board.items.length === 0 && (
