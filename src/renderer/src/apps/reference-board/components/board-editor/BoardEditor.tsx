@@ -1,0 +1,552 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ReactZoomPanPinchContentRef,
+  TransformComponent,
+  TransformWrapper,
+} from 'react-zoom-pan-pinch';
+import {
+  ArrowCounterclockwise,
+  ArrowLeft,
+  ArrowsFullscreen,
+  Back,
+  BoundingBox,
+  FloppyFill,
+  Front,
+  FullscreenExit,
+  HouseFill,
+  Images,
+  Trash,
+  Upload,
+  ZoomIn,
+  ZoomOut,
+} from 'react-bootstrap-icons';
+import {
+  BoardImage,
+  BoardItem,
+  generateId,
+  ReferenceBoard,
+} from '@renderer/apps/reference-board/models/reference-board';
+import boardImageService from '@renderer/apps/reference-board/service/board-image-service';
+import boardStoreService from '@renderer/apps/reference-board/service/board-store-service';
+import BoardItemView, {
+  BOARD_ITEM_CLASS,
+} from '@renderer/apps/reference-board/components/board-item/BoardItemView';
+import {
+  extractDroppedImageUrl,
+  getDroppedFiles,
+  getFileNameFromUrl,
+} from '@renderer/shared/helpers/dropped-data';
+import useFullscreen from '@renderer/shared/hooks/use-fullscreen';
+import { navigateTo } from '@renderer/shared/hooks/use-hash-route';
+
+const MIN_SCALE = 0.05;
+const MAX_SCALE = 10;
+// Zoom factor per wheel pixel. Trackpad pinch (wheel events with ctrlKey) sends small deltas.
+const WHEEL_ZOOM_SENSITIVITY = 0.0015;
+const PINCH_WHEEL_ZOOM_SENSITIVITY = 0.01;
+const WHEEL_LINE_HEIGHT = 16;
+// Max size (in screen pixels) of a newly added image
+const NEW_ITEM_MAX_SIZE = 400;
+const NEW_ITEM_GAP = 20;
+const FALLBACK_ITEM_SIZE = 300;
+const FEEDBACK_DURATION_MS = 4000;
+// Pointer movement (px) under which a press on the board is a click, not a pan
+const CLICK_TOLERANCE = 4;
+const ITEM_ID_PREFIX = 'board-item-';
+
+const getImageSize = (src: string | null): Promise<{ width: number; height: number } | null> =>
+  new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+
+const isEditableTarget = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+
+// Reads the dropped images: an image dragged from a browser page comes with its URL
+// (Electron also adds a synthetic File for it), while system files only come as Files.
+const getImagesFromDrop = async (dataTransfer: DataTransfer): Promise<BoardImage[]> => {
+  const files = getDroppedFiles(dataTransfer).filter((file) => file.type.startsWith('image/'));
+  const imageUrl = extractDroppedImageUrl(dataTransfer);
+
+  if (imageUrl && /^https?:/i.test(imageUrl)) {
+    return [{ name: files[0]?.name || getFileNameFromUrl(imageUrl), url: imageUrl }];
+  }
+  if (imageUrl?.startsWith('data:image/')) {
+    const name = files[0]?.name || 'image';
+    return [await boardImageService.createImageFromDataUrl(name, imageUrl)];
+  }
+  return Promise.all(files.map(boardImageService.createImageFromFile));
+};
+
+interface ToolbarButtonProps {
+  title: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  isDisabled?: boolean;
+  isHighlighted?: boolean;
+}
+
+const ToolbarButton: React.FC<ToolbarButtonProps> = ({
+  title,
+  icon,
+  onClick,
+  isDisabled,
+  isHighlighted,
+}) => (
+  <button
+    type="button"
+    className={`relative flex h-9 w-9 flex-none cursor-pointer items-center justify-center rounded-md text-gray-200 transition duration-200 ease-in-out hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent`}
+    onClick={onClick}
+    title={title}
+    disabled={isDisabled}
+  >
+    {icon}
+    {isHighlighted && (
+      <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-orange-400"></span>
+    )}
+  </button>
+);
+
+const ToolbarSeparator = (): React.JSX.Element => (
+  <span className="mx-1 h-6 w-px flex-none bg-gray-600"></span>
+);
+
+interface BoardEditorProps {
+  board: ReferenceBoard;
+  onClose: () => void;
+}
+
+const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose }) => {
+  const [board, setBoard] = useState<ReferenceBoard>(initialBoard);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [boardScale, setBoardScale] = useState<number>(initialBoard.view?.scale ?? 1);
+  const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const transformRef = useRef<ReactZoomPanPinchContentRef>(null);
+  const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+
+  const { isFullscreen, onToggleFullscreen } = useFullscreen();
+
+  const showFeedback = useCallback((message: string): void => {
+    setFeedback(message);
+    feedbackTimeoutRef.current && clearTimeout(feedbackTimeoutRef.current);
+    feedbackTimeoutRef.current = setTimeout(() => setFeedback(null), FEEDBACK_DURATION_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      feedbackTimeoutRef.current && clearTimeout(feedbackTimeoutRef.current);
+    };
+  }, []);
+
+  const updateItems = useCallback((update: (items: BoardItem[]) => BoardItem[]): void => {
+    setBoard((prev) => ({ ...prev, items: update(prev.items) }));
+    setIsDirty(true);
+  }, []);
+
+  // ITEMS
+  const onChangeItem = useCallback(
+    (changedItem: BoardItem): void =>
+      updateItems((items) =>
+        items.map((item) => (item.id === changedItem.id ? changedItem : item))
+      ),
+    [updateItems]
+  );
+
+  const onSelectItem = useCallback((itemId: string): void => setSelectedItemId(itemId), []);
+
+  const onDeleteSelectedItem = useCallback((): void => {
+    if (!selectedItemId) return;
+    updateItems((items) => items.filter((item) => item.id !== selectedItemId));
+    setSelectedItemId(null);
+  }, [selectedItemId, updateItems]);
+
+  const onMoveSelectedItem = (position: 'front' | 'back'): void => {
+    updateItems((items) => {
+      const selectedItem = items.find((item) => item.id === selectedItemId);
+      if (!selectedItem) return items;
+      const otherItems = items.filter((item) => item.id !== selectedItemId);
+      return position === 'front' ? [...otherItems, selectedItem] : [selectedItem, ...otherItems];
+    });
+  };
+
+  const onResetSelectedItemRotation = (): void => {
+    updateItems((items) =>
+      items.map((item) => (item.id === selectedItemId ? { ...item, rotation: 0 } : item))
+    );
+  };
+
+  // Adds the images in a row centered on the given board point
+  const addImages = async (
+    images: BoardImage[],
+    point: { x: number; y: number }
+  ): Promise<void> => {
+    const maxSize = NEW_ITEM_MAX_SIZE / (transformRef.current?.instance.state.scale ?? 1);
+    const sizes = await Promise.all(
+      images.map(async (image) => {
+        const src = await boardImageService.resolveImageSrc(image);
+        const size = await getImageSize(src);
+        src?.startsWith('blob:') && URL.revokeObjectURL(src);
+        const { width, height } = size ?? { width: FALLBACK_ITEM_SIZE, height: FALLBACK_ITEM_SIZE };
+        const fitFactor = Math.min(1, maxSize / Math.max(width, height));
+        return { width: width * fitFactor, height: height * fitFactor };
+      })
+    );
+
+    const rowWidth =
+      sizes.reduce((total, size) => total + size.width, 0) + NEW_ITEM_GAP * (sizes.length - 1);
+    let nextX = point.x - rowWidth / 2;
+    const newItems: BoardItem[] = images.map((image, index) => {
+      const { width, height } = sizes[index];
+      const newItem = {
+        id: generateId(),
+        image,
+        x: nextX,
+        y: point.y - height / 2,
+        width,
+        height,
+        rotation: 0,
+      };
+      nextX += width + NEW_ITEM_GAP;
+      return newItem;
+    });
+
+    updateItems((items) => [...items, ...newItems]);
+    setSelectedItemId(newItems[newItems.length - 1]?.id ?? null);
+  };
+
+  const getViewportCenter = (): { x: number; y: number } => {
+    const transform = transformRef.current;
+    const wrapper = transform?.instance.wrapperComponent;
+    if (!transform || !wrapper) return { x: 0, y: 0 };
+    const rect = wrapper.getBoundingClientRect();
+    return transform.clientToContent(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  };
+
+  // DRAG AND DROP
+  const onDragOver = (ev: React.DragEvent<HTMLDivElement>): void => {
+    ev.preventDefault();
+    setIsDragOver(true);
+  };
+
+  const onDragLeave = (ev: React.DragEvent<HTMLDivElement>): void => {
+    // Ignore the leave events fired when moving over child elements
+    if (ev.currentTarget.contains(ev.relatedTarget as Node | null)) return;
+    setIsDragOver(false);
+  };
+
+  const onDrop = async (ev: React.DragEvent<HTMLDivElement>): Promise<void> => {
+    ev.preventDefault();
+    setIsDragOver(false);
+
+    // DataTransfer is only readable during the event, so the drop point is read before any await
+    const dropPoint = transformRef.current?.clientToContent(ev.clientX, ev.clientY) ?? {
+      x: 0,
+      y: 0,
+    };
+    try {
+      const images = await getImagesFromDrop(ev.dataTransfer);
+      if (images.length === 0) {
+        showFeedback('No image could be read from the drop');
+        return;
+      }
+      await addImages(images, dropPoint);
+    } catch (error) {
+      console.error('Error adding dropped images', error);
+      showFeedback('The dropped images could not be added');
+    }
+  };
+
+  const onBrowseImages = async (ev: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const files = Array.from(ev.target.files ?? []);
+    ev.target.value = '';
+    if (files.length === 0) return;
+    try {
+      const images = await Promise.all(files.map(boardImageService.createImageFromFile));
+      await addImages(images, getViewportCenter());
+    } catch (error) {
+      console.error('Error adding images', error);
+      showFeedback('The selected images could not be added');
+    }
+  };
+
+  // BOARD
+  const onSave = useCallback(async (): Promise<void> => {
+    const transformState = transformRef.current?.instance.state;
+    const savedBoard: ReferenceBoard = {
+      ...board,
+      name: board.name.trim() || 'Untitled board',
+      view: transformState && {
+        positionX: transformState.positionX,
+        positionY: transformState.positionY,
+        scale: transformState.scale,
+      },
+      updatedAt: Date.now(),
+    };
+    try {
+      await boardStoreService.saveBoard(savedBoard);
+      setBoard(savedBoard);
+      setIsDirty(false);
+      showFeedback('Board saved');
+    } catch (error) {
+      console.error('Error saving board', error);
+      showFeedback('The board could not be saved');
+    }
+  }, [board, showFeedback]);
+
+  const confirmLeave = (): boolean =>
+    !isDirty || window.confirm('The board has unsaved changes. Leave without saving?');
+
+  const onBackToBoards = (): void => {
+    confirmLeave() && onClose();
+  };
+
+  const onBackToSuite = (): void => {
+    confirmLeave() && navigateTo('/');
+  };
+
+  const onFitAll = (): void => {
+    const itemIds = board.items.map((item) => ITEM_ID_PREFIX + item.id);
+    if (itemIds.length === 0) return;
+    transformRef.current?.zoomToElement(itemIds, { maxScale: 1 });
+  };
+
+  // Click (not pan) on the empty board clears the selection
+  const onBoardPointerDown = (ev: React.PointerEvent<HTMLDivElement>): void => {
+    pressPointRef.current = { x: ev.clientX, y: ev.clientY };
+  };
+
+  const onBoardPointerUp = (ev: React.PointerEvent<HTMLDivElement>): void => {
+    const pressPoint = pressPointRef.current;
+    pressPointRef.current = null;
+    if (!pressPoint || (ev.target as HTMLElement).closest(`.${BOARD_ITEM_CLASS}`)) return;
+    const distance = Math.hypot(ev.clientX - pressPoint.x, ev.clientY - pressPoint.y);
+    distance < CLICK_TOLERANCE && setSelectedItemId(null);
+  };
+
+  // The library wheel zoom adds a fixed step per wheel pixel, so a single mouse wheel notch
+  // jumps across the whole zoom range. Zooming by a factor keeps it smooth at any scale.
+  useEffect(() => {
+    const boardElement = boardRef.current;
+    if (!boardElement) return;
+
+    const onWheel = (ev: WheelEvent): void => {
+      const transform = transformRef.current;
+      if (!transform) return;
+      ev.preventDefault();
+      const deltaY =
+        ev.deltaMode === WheelEvent.DOM_DELTA_LINE ? ev.deltaY * WHEEL_LINE_HEIGHT : ev.deltaY;
+      const sensitivity = ev.ctrlKey ? PINCH_WHEEL_ZOOM_SENSITIVITY : WHEEL_ZOOM_SENSITIVITY;
+      const scale = transform.instance.state.scale * Math.exp(-deltaY * sensitivity);
+      transform.zoomToPoint(
+        Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale)),
+        ev.clientX,
+        ev.clientY,
+        0
+      );
+    };
+
+    boardElement.addEventListener('wheel', onWheel, { passive: false });
+    return () => boardElement.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // KEYBOARD SHORTCUTS
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        onSave();
+        return;
+      }
+      if (isEditableTarget(ev.target)) return;
+      if (ev.key === 'Delete' || ev.key === 'Backspace') onDeleteSelectedItem();
+      if (ev.key === 'Escape') setSelectedItemId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onSave, onDeleteSelectedItem]);
+
+  const hasSelection = selectedItemId !== null;
+
+  return (
+    <div
+      className="relative flex h-dvh w-dvw flex-col bg-gray-800 text-gray-200"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {/* Toolbar */}
+      <header className="z-20 flex h-12 w-full flex-none items-center gap-1 overflow-x-auto border-b border-gray-700 bg-gray-900 px-2">
+        <ToolbarButton title="Back to fmixlab suite" icon={<HouseFill />} onClick={onBackToSuite} />
+        <ToolbarButton title="Back to boards" icon={<ArrowLeft />} onClick={onBackToBoards} />
+        <ToolbarSeparator />
+        <input
+          type="text"
+          value={board.name}
+          onChange={(ev) => {
+            setBoard((prev) => ({ ...prev, name: ev.target.value }));
+            setIsDirty(true);
+          }}
+          className="h-8 w-48 min-w-24 flex-shrink rounded-md bg-gray-800 px-2 text-sm outline-none focus:ring-1 focus:ring-gray-500"
+          placeholder="Board name"
+          title="Board name"
+        />
+        <ToolbarButton
+          title={isDirty ? 'Save board (unsaved changes)' : 'Save board'}
+          icon={<FloppyFill />}
+          onClick={onSave}
+          isHighlighted={isDirty}
+        />
+        <ToolbarSeparator />
+        <label
+          className="flex h-9 w-9 flex-none cursor-pointer items-center justify-center rounded-md transition duration-200 ease-in-out hover:bg-gray-700"
+          title="Add images"
+        >
+          <Images />
+          <input
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={onBrowseImages}
+          />
+        </label>
+        <ToolbarSeparator />
+        <ToolbarButton
+          title="Bring to front"
+          icon={<Front />}
+          onClick={() => onMoveSelectedItem('front')}
+          isDisabled={!hasSelection}
+        />
+        <ToolbarButton
+          title="Send to back"
+          icon={<Back />}
+          onClick={() => onMoveSelectedItem('back')}
+          isDisabled={!hasSelection}
+        />
+        <ToolbarButton
+          title="Reset rotation"
+          icon={<ArrowCounterclockwise />}
+          onClick={onResetSelectedItemRotation}
+          isDisabled={!hasSelection}
+        />
+        <ToolbarButton
+          title="Remove image (Delete)"
+          icon={<Trash />}
+          onClick={onDeleteSelectedItem}
+          isDisabled={!hasSelection}
+        />
+        <div className="flex-1"></div>
+        <ToolbarButton
+          title="Zoom out"
+          icon={<ZoomOut />}
+          onClick={() => transformRef.current?.zoomOut()}
+        />
+        <span className="w-12 flex-none text-center text-xs text-gray-400">
+          {Math.round(boardScale * 100)}%
+        </span>
+        <ToolbarButton
+          title="Zoom in"
+          icon={<ZoomIn />}
+          onClick={() => transformRef.current?.zoomIn()}
+        />
+        <ToolbarButton
+          title="Fit all images"
+          icon={<BoundingBox />}
+          onClick={onFitAll}
+          isDisabled={board.items.length === 0}
+        />
+        <ToolbarButton
+          title={isFullscreen ? 'Exit Fullscreen' : 'Go Fullscreen'}
+          icon={isFullscreen ? <FullscreenExit /> : <ArrowsFullscreen />}
+          onClick={onToggleFullscreen}
+        />
+      </header>
+
+      {/* Board */}
+      <div
+        ref={boardRef}
+        className="relative flex-1 overflow-hidden"
+        onPointerDown={onBoardPointerDown}
+        onPointerUp={onBoardPointerUp}
+      >
+        <TransformWrapper
+          ref={transformRef}
+          initialScale={initialBoard.view?.scale ?? 1}
+          initialPositionX={initialBoard.view?.positionX ?? 0}
+          initialPositionY={initialBoard.view?.positionY ?? 0}
+          minScale={MIN_SCALE}
+          maxScale={MAX_SCALE}
+          limitToBounds={false}
+          wheel={{ disabled: true }}
+          doubleClick={{ disabled: true }}
+          // Left click on the board is kept for selection, the board is panned with the middle
+          // mouse button (or by dragging with one finger on touch devices)
+          panning={{
+            excluded: [BOARD_ITEM_CLASS],
+            allowLeftClickPan: false,
+            allowMiddleClickPan: true,
+            allowRightClickPan: false,
+          }}
+          velocityAnimation={{ disabled: true }}
+          onTransform={(_ref, state) => setBoardScale(state.scale)}
+        >
+          <TransformComponent
+            wrapperStyle={{ width: '100%', height: '100%' }}
+            contentStyle={{ width: '100%', height: '100%', position: 'relative' }}
+          >
+            {board.items.map((item) => (
+              <BoardItemView
+                key={item.id}
+                elementId={ITEM_ID_PREFIX + item.id}
+                item={item}
+                isSelected={item.id === selectedItemId}
+                boardScale={item.id === selectedItemId ? boardScale : undefined}
+                onSelect={onSelectItem}
+                onChange={onChangeItem}
+              />
+            ))}
+          </TransformComponent>
+        </TransformWrapper>
+
+        {/* Empty board hint */}
+        {board.items.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-gray-500">
+            <Upload className="h-10 w-10" />
+            <p className="max-w-80 text-center">
+              Drag and drop images from your files or browser, or use the images button to add them
+            </p>
+            <p className="text-sm">Pan the board with the middle mouse button</p>
+          </div>
+        )}
+
+        {/* Drop overlay */}
+        {isDragOver && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-gray-400 bg-gray-900/40">
+            <p className="font-semibold">Drop your images</p>
+          </div>
+        )}
+
+        {/* Feedback */}
+        {feedback && (
+          <div
+            role="status"
+            className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-md bg-gray-900/90 px-4 py-2 text-sm shadow"
+          >
+            {feedback}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default BoardEditor;

@@ -5,6 +5,11 @@ import { ImageData } from '@renderer/apps/gesture-drawing/models/imageData';
 import droppedFileService from '@renderer/apps/gesture-drawing/service/dropped-file-service';
 import imageBlobStore, { isAndroid } from '@renderer/apps/gesture-drawing/service/image-blob-store';
 import { environment } from '@renderer/shared/environments/environment';
+import {
+  extractDroppedImageUrl,
+  getDroppedFile,
+  getFileNameFromUrl,
+} from '@renderer/shared/helpers/dropped-data';
 
 // --- Typings & Constants ---
 enum DropStatusEnum {
@@ -33,35 +38,6 @@ interface DragAndDropAreaProps {
   onChange?: (images: ImageData[]) => void;
 }
 
-// Electron (Chromium) exposes a dragged web image's URL via the non-standard
-// 'url' format. Plain browsers never populate it, only the standard
-// 'text/uri-list' format or an <img> tag inside 'text/html'.
-// Chrome on Android only provides the image as a File (no URL at all) when
-// dragging an image, but a dragged link arrives as 'text/plain'.
-const extractDroppedImageUrl = (dataTransfer: DataTransfer): string | null => {
-  const electronUrl = dataTransfer.getData('url');
-  console.log('//electronUrl: ', electronUrl);
-  if (electronUrl) return electronUrl;
-
-  const uriList = dataTransfer.getData('text/uri-list');
-  console.log('//uriList: ', uriList);
-  if (uriList) {
-    const firstUrl = uriList
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line && !line.startsWith('#'));
-    if (firstUrl) return firstUrl;
-  }
-
-  const html = dataTransfer.getData('text/html');
-  console.log('//HTML: ', html);
-  const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-  if (match) return match[1];
-
-  const text = dataTransfer.getData('text/plain').trim();
-  return /^https?:\/\/\S+$/i.test(text) ? text : null;
-};
-
 // Android drops tend to share generic file names (e.g. 'image.png'), so the
 // stored id is appended to keep names unique within a bucket.
 const getUniqueFileName = (fileName: string, blobId: string): string => {
@@ -70,21 +46,6 @@ const getUniqueFileName = (fileName: string, blobId: string): string => {
   return extensionIndex > 0
     ? `${fileName.slice(0, extensionIndex)}-${suffix}${fileName.slice(extensionIndex)}`
     : `${fileName}-${suffix}`;
-};
-
-// Some browsers only expose the dropped file through 'items', not 'files'
-const getDroppedFile = (dataTransfer: DataTransfer): File | null => {
-  if (dataTransfer.files.length > 0) return dataTransfer.files[0];
-  const fileItem = Array.from(dataTransfer.items).find((item) => item.kind === 'file');
-  return fileItem?.getAsFile() ?? null;
-};
-
-const getFileNameFromUrl = (url: string): string => {
-  try {
-    return new URL(url).pathname.split('/').pop() || url;
-  } catch {
-    return url;
-  }
 };
 
 const DragAndDropArea: React.FC<DragAndDropAreaProps> = ({ initialImages = [], onChange }) => {

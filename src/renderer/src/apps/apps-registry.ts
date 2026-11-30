@@ -1,5 +1,5 @@
 import { ComponentType, lazy, LazyExoticComponent } from 'react';
-import { Icon, PersonArmsUp } from 'react-bootstrap-icons';
+import { Easel, Icon, PersonArmsUp } from 'react-bootstrap-icons';
 
 export interface SuiteApp {
   id: string;
@@ -20,6 +20,14 @@ export const SUITE_APPS: SuiteApp[] = [
     route: '/gesture-drawing',
     icon: PersonArmsUp,
     component: lazy(() => import('./gesture-drawing/GestureDrawingApp')),
+  },
+  {
+    id: 'reference-board',
+    name: 'Reference board',
+    description: 'Collect your reference images in zoomable boards to arrange them as you draw.',
+    route: '/reference-board',
+    icon: Easel,
+    component: lazy(() => import('./reference-board/ReferenceBoardApp')),
   },
 ];
 
