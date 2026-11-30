@@ -59,6 +59,13 @@ const api = {
     ipcRenderer.on('shortcut:redo', listener);
     return () => ipcRenderer.removeListener('shortcut:redo', listener);
   },
+  // GET request to an image search API (Openverse, Wikimedia Commons, Brave, Pexels or
+  // Unsplash), done by the main process
+  fetchImageSearchApi: (
+    url: string,
+    headers: Record<string, string>
+  ): Promise<{ status: number; body: unknown }> =>
+    ipcRenderer.invoke('web-image-search:fetch', url, headers),
 };
 
 // Use `contextBridge` APIs to expose Electron APIs to

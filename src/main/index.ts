@@ -7,6 +7,7 @@ import url from 'url';
 
 import Store from 'electron-store';
 import { autoUpdater } from 'electron-updater';
+import { registerWebImageSearchHandlers } from './web-image-search';
 
 autoUpdater.checkForUpdatesAndNotify();
 
@@ -149,6 +150,9 @@ app.whenReady().then(() => {
     }
     return categoryValues;
   });
+
+  // Reference board web image search
+  registerWebImageSearchHandlers();
 
   // App
   createWindow();

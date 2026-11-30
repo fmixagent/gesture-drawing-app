@@ -20,5 +20,12 @@ interface Window {
     getPathForFile: (file: File) => string;
     // Ctrl/Cmd + R forwarded by the main process. Returns a function removing the listener.
     onRedoShortcut: (callback: () => void) => () => void;
+    // GET request to an image search API (Openverse, Wikimedia Commons, Brave, Pexels or
+    // Unsplash), done by the main process
+    // (only those API hosts are allowed). The body is the parsed JSON, or the raw text.
+    fetchImageSearchApi: (
+      url: string,
+      headers: Record<string, string>
+    ) => Promise<{ status: number; body: unknown }>;
   };
 }

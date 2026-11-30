@@ -28,7 +28,7 @@ const Button: React.FC<ButtonProps> = ({
   const buttonClasses = `${buttonBaseClasses} ${buttonVariantClasses} ${disabledClasses}`;
 
   return (
-    <button type="button" onClick={onClick} className={buttonClasses}>
+    <button type="button" onClick={onClick} className={buttonClasses} disabled={isDisabled}>
       <span>{icon}</span>
       <span>{label}</span>
     </button>

@@ -26,6 +26,7 @@ import {
   FloppyFill,
   Front,
   FullscreenExit,
+  Globe2,
   HouseFill,
   Images,
   Trash,
@@ -62,6 +63,8 @@ import {
   SizeDimension,
 } from '@renderer/apps/reference-board/helpers/board-geometry';
 import { arrangeItemsInRows } from '@renderer/apps/reference-board/helpers/board-layout';
+import WebImageSearchModal from '@renderer/apps/reference-board/components/web-image-search/WebImageSearchModal';
+import { WebImageResult } from '@renderer/apps/reference-board/models/web-image-search';
 import useUndoHistory from '@renderer/apps/reference-board/hooks/use-undo-history';
 import useSelectionTransform, {
   CLICK_TOLERANCE,
@@ -195,6 +198,10 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   const [boardScale, setBoardScale] = useState<number>(initialBoard.view?.scale ?? 1);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isWebSearchOpen, setIsWebSearchOpen] = useState<boolean>(false);
+  // Board shortcuts are disabled while the web image search modal is open
+  const isWebSearchOpenRef = useRef<boolean>(false);
+  isWebSearchOpenRef.current = isWebSearchOpen;
   const transformRef = useRef<ReactZoomPanPinchContentRef>(null);
   const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
@@ -445,6 +452,23 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     }
   };
 
+  // WEB IMAGE SEARCH
+  const onCloseWebSearch = useCallback((): void => setIsWebSearchOpen(false), []);
+
+  const onAddWebImages = async (results: WebImageResult[]): Promise<void> => {
+    setIsWebSearchOpen(false);
+    try {
+      const images: BoardImage[] = results.map((result) => ({
+        name: result.title || getFileNameFromUrl(result.imageUrl),
+        url: result.imageUrl,
+      }));
+      await addImages(images, getViewportCenter());
+    } catch (error) {
+      console.error('Error adding web images', error);
+      showFeedback('The selected images could not be added');
+    }
+  };
+
   // BOARD
   const onSave = useCallback(async (): Promise<void> => {
     const transformState = transformRef.current?.instance.state;
@@ -642,6 +666,7 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   // KEYBOARD SHORTCUTS
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent): void => {
+      if (isWebSearchOpenRef.current) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
         ev.preventDefault();
         onSave();
@@ -678,7 +703,7 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   // On the desktop version Ctrl + R is caught by the main process and forwarded
   useEffect(() => {
     if (environment.webVersion) return;
-    return window.api.onRedoShortcut(onRedo);
+    return window.api.onRedoShortcut(() => !isWebSearchOpenRef.current && onRedo());
   }, [onRedo]);
 
   const hasSelection = selectedItems.length > 0;
@@ -740,6 +765,11 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
             onChange={onBrowseImages}
           />
         </label>
+        <ToolbarButton
+          title="Search images on the web"
+          icon={<Globe2 />}
+          onClick={() => setIsWebSearchOpen(true)}
+        />
         <ToolbarSeparator />
         <ToolbarButton
           title="Bring to front"
@@ -925,6 +955,11 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
           </div>
         )}
       </div>
+
+      {/* Web image search */}
+      {isWebSearchOpen && (
+        <WebImageSearchModal onAddImages={onAddWebImages} onClose={onCloseWebSearch} />
+      )}
     </div>
   );
 };
