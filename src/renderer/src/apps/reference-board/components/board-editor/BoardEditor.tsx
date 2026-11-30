@@ -13,6 +13,8 @@ import {
   AlignTop,
   ArrowCounterclockwise,
   ArrowDownUp,
+  Arrow90degLeft,
+  Arrow90degRight,
   ArrowLeft,
   ArrowLeftRight,
   ArrowsFullscreen,
@@ -60,6 +62,7 @@ import {
   SizeDimension,
 } from '@renderer/apps/reference-board/helpers/board-geometry';
 import { arrangeItemsInRows } from '@renderer/apps/reference-board/helpers/board-layout';
+import useUndoHistory from '@renderer/apps/reference-board/hooks/use-undo-history';
 import useSelectionTransform, {
   CLICK_TOLERANCE,
   TransformType,
@@ -71,6 +74,7 @@ import {
 } from '@renderer/shared/helpers/dropped-data';
 import useFullscreen from '@renderer/shared/hooks/use-fullscreen';
 import { navigateTo } from '@renderer/shared/hooks/use-hash-route';
+import { environment } from '@renderer/shared/environments/environment';
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 10;
@@ -213,10 +217,38 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     };
   }, []);
 
-  const updateItems = useCallback((update: (items: BoardItem[]) => BoardItem[]): void => {
-    setBoard((prev) => ({ ...prev, items: update(prev.items) }));
+  // HISTORY
+  // Undo / redo of the board items, kept while the board is open. A pointer gesture (move,
+  // scale, rotate) is recorded once, when it starts. Renaming the board is not part of it.
+  const history = useUndoHistory<BoardItem[]>();
+  const { record: recordHistory, undo: undoHistory, redo: redoHistory } = history;
+
+  const updateItems = useCallback(
+    (update: (items: BoardItem[]) => BoardItem[], shouldRecordHistory = true): void => {
+      shouldRecordHistory && recordHistory(itemsRef.current);
+      setBoard((prev) => ({ ...prev, items: update(prev.items) }));
+      setIsDirty(true);
+    },
+    [recordHistory]
+  );
+
+  const restoreItems = useCallback((items: BoardItem[] | undefined): void => {
+    if (!items) return;
+    setBoard((prev) => ({ ...prev, items }));
     setIsDirty(true);
+    // Restored states may not contain some selected items
+    const restoredIds = new Set(items.map((item) => item.id));
+    setSelectedItemIds((selection) => selection.filter((id) => restoredIds.has(id)));
   }, []);
+
+  const onUndo = useCallback(
+    (): void => restoreItems(undoHistory(itemsRef.current)),
+    [undoHistory, restoreItems]
+  );
+  const onRedo = useCallback(
+    (): void => restoreItems(redoHistory(itemsRef.current)),
+    [redoHistory, restoreItems]
+  );
 
   // ITEMS
   const selectedIdsSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
@@ -226,9 +258,12 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   );
 
   const onChangeItems = useCallback(
-    (changedItems: BoardItem[]): void => {
+    (changedItems: BoardItem[], shouldRecordHistory = true): void => {
       const changedById = new Map(changedItems.map((item) => [item.id, item]));
-      updateItems((items) => items.map((item) => changedById.get(item.id) ?? item));
+      updateItems(
+        (items) => items.map((item) => changedById.get(item.id) ?? item),
+        shouldRecordHistory
+      );
     },
     [updateItems]
   );
@@ -236,7 +271,8 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
   const { startTransform, rotatingGroupFrame } = useSelectionTransform({
     getBoardScale: () => transformRef.current?.instance.state.scale ?? 1,
     boardToClient: (point) => transformRef.current?.contentToClient(point.x, point.y) ?? point,
-    onChangeItems,
+    onTransformStart: () => recordHistory(itemsRef.current),
+    onChangeItems: (changedItems) => onChangeItems(changedItems, false),
   });
 
   const getItemsByIds = (itemIds: string[]): BoardItem[] =>
@@ -576,7 +612,23 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
         onSave();
         return;
       }
+      // Ctrl + R would reload the page, so it's handled even while typing in the board name
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'r') {
+        ev.preventDefault();
+        onRedo();
+        return;
+      }
       if (isEditableTarget(ev.target)) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+        ev.preventDefault();
+        ev.shiftKey ? onRedo() : onUndo();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') {
+        ev.preventDefault();
+        onRedo();
+        return;
+      }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
         ev.preventDefault();
         setSelectedItemIds(itemsRef.current.map((item) => item.id));
@@ -586,7 +638,13 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onSave, onDeleteSelectedItems]);
+  }, [onSave, onDeleteSelectedItems, onUndo, onRedo]);
+
+  // On the desktop version Ctrl + R is caught by the main process and forwarded
+  useEffect(() => {
+    if (environment.webVersion) return;
+    return window.api.onRedoShortcut(onRedo);
+  }, [onRedo]);
 
   const hasSelection = selectedItems.length > 0;
   const isGroupSelection = selectedItems.length > 1;
@@ -620,6 +678,18 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
           icon={<FloppyFill />}
           onClick={onSave}
           isHighlighted={isDirty}
+        />
+        <ToolbarButton
+          title="Undo (Ctrl+Z)"
+          icon={<Arrow90degLeft />}
+          onClick={onUndo}
+          isDisabled={!history.canUndo}
+        />
+        <ToolbarButton
+          title="Redo (Ctrl+R)"
+          icon={<Arrow90degRight />}
+          onClick={onRedo}
+          isDisabled={!history.canRedo}
         />
         <ToolbarSeparator />
         <label

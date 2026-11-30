@@ -18,5 +18,7 @@ interface Window {
     deleteCategoryStoreValue: (category: string, key: string) => Promise<void>;
     getAllCategoryStoreValues: (category: string) => Promise<string[]>;
     getPathForFile: (file: File) => string;
+    // Ctrl/Cmd + R forwarded by the main process. Returns a function removing the listener.
+    onRedoShortcut: (callback: () => void) => () => void;
   };
 }

@@ -36,6 +36,8 @@ interface ActiveTransform {
 interface UseSelectionTransformProps {
   getBoardScale: () => number;
   boardToClient: (point: Point) => Point;
+  // Called once, when the pointer starts moving (a click doesn't transform anything)
+  onTransformStart: () => void;
   // Replaces the given items (matched by id) with their transformed version
   onChangeItems: (changedItems: BoardItem[]) => void;
 }
@@ -48,6 +50,7 @@ const getAngleDegrees = (from: Point, to: Point): number =>
 const useSelectionTransform = ({
   getBoardScale,
   boardToClient,
+  onTransformStart,
   onChangeItems,
 }: UseSelectionTransformProps): {
   startTransform: (
@@ -61,8 +64,8 @@ const useSelectionTransform = ({
 } => {
   const activeTransformRef = useRef<ActiveTransform | null>(null);
   const [rotatingGroupFrame, setRotatingGroupFrame] = useState<SelectionFrameBox | null>(null);
-  const propsRef = useRef({ getBoardScale, boardToClient, onChangeItems });
-  propsRef.current = { getBoardScale, boardToClient, onChangeItems };
+  const propsRef = useRef({ getBoardScale, boardToClient, onTransformStart, onChangeItems });
+  propsRef.current = { getBoardScale, boardToClient, onTransformStart, onChangeItems };
 
   const onPointerMove = useCallback((ev: PointerEvent): void => {
     const transform = activeTransformRef.current;
@@ -77,6 +80,7 @@ const useSelectionTransform = ({
       );
       if (distance < CLICK_TOLERANCE) return;
       transform.hasMoved = true;
+      propsRef.current.onTransformStart();
     }
 
     let changedItems: BoardItem[];

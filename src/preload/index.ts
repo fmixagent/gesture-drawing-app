@@ -53,6 +53,12 @@ const api = {
     return values;
   },
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+  // Returns a function removing the listener
+  onRedoShortcut: (callback: () => void): (() => void) => {
+    const listener = (): void => callback();
+    ipcRenderer.on('shortcut:redo', listener);
+    return () => ipcRenderer.removeListener('shortcut:redo', listener);
+  },
 };
 
 // Use `contextBridge` APIs to expose Electron APIs to
