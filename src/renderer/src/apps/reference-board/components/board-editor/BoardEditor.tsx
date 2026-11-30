@@ -18,6 +18,7 @@ import {
   ArrowsFullscreen,
   Back,
   BoundingBox,
+  Bricks,
   DistributeHorizontal,
   DistributeVertical,
   FloppyFill,
@@ -47,15 +48,18 @@ import SelectionFrame, {
 import {
   alignItems,
   Alignment,
+  Bounds,
   boundsIntersect,
   DistributeDirection,
   distributeItems,
   getItemBounds,
+  getItemsBounds,
   getSelectionFrame,
   matchItemsSize,
   Point,
   SizeDimension,
 } from '@renderer/apps/reference-board/helpers/board-geometry';
+import { arrangeItemsInRows } from '@renderer/apps/reference-board/helpers/board-layout';
 import useSelectionTransform, {
   CLICK_TOLERANCE,
   TransformType,
@@ -70,6 +74,9 @@ import { navigateTo } from '@renderer/shared/hooks/use-hash-route';
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 10;
+// Space left around the content when fitting it in the viewport (ratio of the viewport size)
+const FIT_PADDING = 0.04;
+const FIT_ANIMATION_MS = 300;
 // Zoom factor per wheel pixel. Trackpad pinch (wheel events with ctrlKey) sends small deltas.
 const WHEEL_ZOOM_SENSITIVITY = 0.0015;
 const PINCH_WHEEL_ZOOM_SENSITIVITY = 0.01;
@@ -436,6 +443,37 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
     confirmLeave() && navigateTo('/');
   };
 
+  const fitBoundsInView = (bounds: Bounds): void => {
+    const transform = transformRef.current;
+    const wrapper = transform?.instance.wrapperComponent;
+    if (!transform || !wrapper) return;
+    const { width, height } = wrapper.getBoundingClientRect();
+    const boundsWidth = bounds.right - bounds.left;
+    const boundsHeight = bounds.bottom - bounds.top;
+    const fitScale = Math.min(
+      (width * (1 - 2 * FIT_PADDING)) / boundsWidth,
+      (height * (1 - 2 * FIT_PADDING)) / boundsHeight
+    );
+    const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, fitScale));
+    transform.setTransform(
+      width / 2 - (bounds.left + boundsWidth / 2) * scale,
+      height / 2 - (bounds.top + boundsHeight / 2) * scale,
+      scale,
+      FIT_ANIMATION_MS
+    );
+  };
+
+  // Arranges the selected images (or all of them without a group selection) in rows that
+  // take the viewport aspect ratio, and fits them in the view
+  const arrangeScope = selectedItems.length > 1 ? selectedItems : board.items;
+  const onArrangeItems = (): void => {
+    const wrapperRect = transformRef.current?.instance.wrapperComponent?.getBoundingClientRect();
+    if (!wrapperRect || arrangeScope.length < 2) return;
+    const arrangedItems = arrangeItemsInRows(arrangeScope, wrapperRect.width / wrapperRect.height);
+    onChangeItems(arrangedItems);
+    fitBoundsInView(getItemsBounds(arrangedItems));
+  };
+
   const onFitAll = (): void => {
     const itemIds = board.items.map((item) => ITEM_ID_PREFIX + item.id);
     if (itemIds.length === 0) return;
@@ -652,6 +690,17 @@ const BoardEditor: React.FC<BoardEditorProps> = ({ board: initialBoard, onClose 
             isDisabled={!isGroupSelection}
           />
         ))}
+        <ToolbarSeparator />
+        <ToolbarButton
+          title={
+            isGroupSelection
+              ? 'Arrange selected images to fit the view'
+              : 'Arrange all images to fit the view'
+          }
+          icon={<Bricks />}
+          onClick={onArrangeItems}
+          isDisabled={arrangeScope.length < 2}
+        />
         <div className="flex-1"></div>
         <ToolbarButton
           title="Zoom out"
